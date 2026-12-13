@@ -34,3 +34,31 @@ controller.reset();controller.update(1);near(look[0],0,'release stops horizontal
 console.log('PASS precise slower touch speed, 30/60/120fps consistency, four directions, scoped speed, center and release checks');
 // Compile every embedded executable script; no runtime dependencies are needed.
 let scripts=0;for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)){new vm.Script(match[1]);scripts++}assert(scripts>0);console.log('PASS syntax for '+scripts+' embedded scripts');
+const dragCb={}, fired=[], turned=[];
+function dragElement(id){return {id,checked:false,classList:{add(){},remove(){},toggle(){}},setPointerCapture(){},addEventListener(k,fn){dragCb[id+':'+k]=fn}}}
+const dragElements=new Map(),dragCtx={window:{addEventListener(k,fn){dragCb['window:'+k]=fn}},document:{hidden:false,body:dragElement('body'),getElementById(id){if(!dragElements.has(id))dragElements.set(id,dragElement(id));return dragElements.get(id)},addEventListener(k,fn){dragCb['document:'+k]=fn}},localStorage:{getItem(){return null}},resetAllTouch(){}};
+vm.createContext(dragCtx);
+vm.runInContext(html.slice(html.indexOf('function attachDragControls'),html.indexOf('function resetAllTouch')),dragCtx);
+const old=dragElement('legacy');
+const clear=dragCtx.attachDragControls(()=>true,(x,y)=>turned.push([x,y]),v=>fired.push(v),old);
+const finger=(x,y,id,pointerType='touch')=>({pointerId:id,pointerType,clientX:x,clientY:y,preventDefault(){}});
+dragCb['touchLook:pointerdown'](finger(610,360,2));assert.equal(turned.length,0,'placing finger must not jump');
+dragCb['fireAction:pointerdown'](finger(900,625,3));assert.equal(fired.at(-1),true);
+dragCb['touchLook:pointermove'](finger(628,353,2));assert.deepEqual(turned.at(-1),[27,-10.5]);assert.equal(fired.at(-1),true,'camera and fire are independent');
+dragCb['touchLook:pointercancel'](finger(628,353,2));assert.equal(fired.at(-1),true,'camera cancellation does not stop separate fire');
+dragCb['fireAction:lostpointercapture'](finger(900,625,3));assert.equal(fired.at(-1),false);
+dragCb['fireAction:pointerdown'](finger(900,625,3,'mouse'));assert.equal(fired.at(-1),false,'does not intercept desktop mouse');
+old.checked=true;dragCb['fireAction:pointerdown'](finger(900,625,3));assert.equal(fired.at(-1),false,'legacy mode keeps its own controls');
+old.checked=false;dragCb['fireAction:pointerdown'](finger(900,625,3));clear();assert.equal(fired.at(-1),false);
+console.log('PASS tablet drag, separate fire, multi-pointer cancel, legacy and desktop isolation');
+const sfx=html.slice(html.indexOf('let scoreGain,'),html.indexOf('function Eo(n=1)'));
+(async()=>{
+ const prefs={bgm:{checked:true},volume:{value:.65}},state={starts:0,stops:0,fetches:0,gain:0},playing={status:'ready'};
+ const audio={URL,Error,document:{hidden:false,baseURI:'https://example.test/iron-shift/'},EA:id=>prefs[id],q:playing,fetch:url=>{assert.equal(url.pathname,'/iron-shift/iron-shift-score.mp3');state.fetches++;return Promise.resolve({ok:true,arrayBuffer:()=>Promise.resolve(new ArrayBuffer(2))})},Qe:{currentTime:0,destination:{},decodeAudioData:async()=>({duration:40}),createGain:()=>({gain:{setTargetAtTime:x=>state.gain=x},connect(){},disconnect(){}}),createBufferSource:()=>({connect(){},disconnect(){},start(){assert(this.loop);state.starts++},stop(){state.stops++}})}};
+ vm.createContext(audio);vm.runInContext(sfx,audio);audio.scoreTick();assert.equal(state.fetches,0);
+ playing.status='playing';audio.scoreTick();await new Promise(setImmediate);assert.equal(state.starts,1);assert(state.gain>0);
+ prefs.bgm.checked=false;audio.scoreTick();assert.equal(state.stops,1);
+ prefs.bgm.checked=true;audio.scoreTick();assert.equal(state.starts,2);assert.equal(state.fetches,1);
+ playing.status='paused';audio.scoreTick();assert.equal(state.stops,2);
+ console.log('PASS BGM lazy load, decoded loop, toggle, cached restart and game pause');
+})().catch(err=>{console.error(err);process.exitCode=1});
